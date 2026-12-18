@@ -3,16 +3,17 @@ import pathlib
 from setuptools import find_packages, setup
 
 
-def read(name, encoding="ascii"):
+def read(name, encoding="utf-8"):
     filename = pathlib.Path(__file__).absolute().parent / name
-    return open(filename, "r", encoding=encoding).read()
+    with open(filename, "r", encoding=encoding) as f:
+        return f.read()
 
 
 REQUIREMENTS = [
-    "slack-sdk>=3.33.5",
-    "slackeventsapi>=3.0.0",
-    "aiohttp",
-    "markdown>=3.3.6",
+    "slack-sdk>=3.53.0",
+    "slackeventsapi>=3.0.3",
+    "aiohttp>=3.14.5",
+    "markdown>=3.10.2",
 ]
 
 setup(
@@ -25,6 +26,7 @@ setup(
     package_data={"slackv3": ["*.plug"]},
     include_package_data=True,
     install_requires=REQUIREMENTS,
+    python_requires=">=3.12",
     long_description_content_type="text/markdown",
     long_description=read("README.md"),
     entry_points={

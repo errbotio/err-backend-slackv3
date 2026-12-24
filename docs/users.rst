@@ -11,6 +11,13 @@ Users Guide
 
 The Slack v3 backend provides some advanced formatting through direct access to the underlying python module functionality.  Below are examples of how to make use of Slack specific features.
 
+Card formatting
+------------------------------------------------------------------------
+
+``send_card()`` converts Errbot Markdown (such as ``**bold**``, ``_italic_``, inline code, and ``[label](url)``) in ``body``, ``summary``, and ``fields`` to Slack ``mrkdwn`` and enables ``mrkdwn_in`` on the attachment, matching ``send_message()``.
+
+If you need raw native Slack ``mrkdwn`` syntax (such as ``*bold*`` or ``<url|label>``) or Block Kit layouts without Errbot Markdown conversion, pass ``msg.extras["blocks"]`` or ``msg.extras["attachments"]`` to ``send_message()`` as shown below.
+
 Slack attachments and block
 ------------------------------------------------------------------------
 

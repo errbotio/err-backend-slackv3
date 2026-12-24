@@ -4,13 +4,17 @@ Installation
 Dependencies
 ------------------------------------------------------------------------
 
-You need to install Slackv3 dependencies before using Errbot with Slack.  In the below example,
-it is assumed slackv3 has been download to the /opt/errbot/backends directory and errbot has been
-installed in a python virtual environment (adjust the command to your errbot's installation)::
+You need to install Slackv3 and its dependencies before using Errbot with Slack. The simplest way is via ``pip`` (which registers the ``SlackV3`` entry point automatically)::
+
+    source /opt/errbot/bin/activate
+    pip install errbot-backend-slackv3
+
+Or to install from a local git clone (adjust paths to your Errbot installation)::
 
     git clone https://github.com/errbotio/err-backend-slackv3.git
+    cd err-backend-slackv3
     source /opt/errbot/bin/activate
-    /opt/errbot/bin/pip install .
+    pip install .
 
 
 Connection Methods
@@ -65,21 +69,23 @@ The virtual environment is created in `/opt/errbot/virtualenv` and errbot initia
     cd /opt/errbot
     errbot --init
 
-3. Configure the slackv3 backend and extra backend directory.  Located in `/opt/errbot/config.py`
+3. Configure the slackv3 backend in ``/opt/errbot/config.py``:
 
-.. code::
+.. code:: python
 
-    BACKEND="SlackV3"
-    BOT_EXTRA_BACKEND_DIR=/opt/errbot/backend
+    BACKEND = "SlackV3"
+    # Only required if running from a cloned directory without `pip install`:
+    # BOT_EXTRA_BACKEND_DIR = "/opt/errbot/backend/err-backend-slackv3"
 
-4. Clone `err-backend-slackv3` into the backend directory and install module dependencies.
+4. Clone ``err-backend-slackv3`` into the backend directory and install the package and its dependencies:
 
-.. code::
+.. code:: bash
 
     cd /opt/errbot/backend
     git clone https://github.com/errbotio/err-backend-slackv3
-    # to get a specific release use `--branch <release-tag>`, e.g. `--branch v0.1.0`
-    git clone --depth 1 https://github.com/errbotio/err-backend-slackv3
+    # Or, to get a specific release, use `--branch <release-tag>`, e.g.:
+    # git clone --depth 1 --branch v0.3.2 https://github.com/errbotio/err-backend-slackv3
+    cd err-backend-slackv3
     pip install .
 
 5. Configure the slack bot token, signing secret (Events API with Request URLs) and/or app token (Events API with Socket-mode).  Located in `/opt/errbot/config.py`

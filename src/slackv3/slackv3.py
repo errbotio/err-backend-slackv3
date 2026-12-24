@@ -766,6 +766,21 @@ class SlackBackend(ErrBot):
             return msg
         return self.send_message(msg)
 
+    def _resolve_stream_channel(self, identifier: Identifier) -> str | None:
+        if isinstance(identifier, SlackRoom):
+            return identifier.id
+        channel = identifier.channelid
+        if channel is None and getattr(identifier, "userid", None):
+            channel = self.get_im_channel(identifier.userid)
+        return channel
+
+    @staticmethod
+    def _stream_target_name(identifier: Identifier) -> str:
+        try:
+            return identifier.channelname
+        except (AttributeError, KeyError):
+            return str(identifier)
+
     def _slack_upload(self, stream: Stream) -> None:
         """
         Performs an upload defined in a stream
@@ -774,15 +789,15 @@ class SlackBackend(ErrBot):
         """
         try:
             stream.accept()
-            resp = self.slack_web.files_upload_v2(
-                channel=stream.identifier.channelid, filename=stream.name, file=stream
-            )
+            channel = self._resolve_stream_channel(stream.identifier)
+            resp = self.slack_web.files_upload_v2(channel=channel, filename=stream.name, file=stream)
             if resp.get("ok"):
                 stream.success()
             else:
                 stream.error()
         except Exception:
-            log.exception(f"Upload of {stream.name} to {stream.identifier.channelname} failed.")
+            log.exception(f"Upload of {stream.name} to {self._stream_target_name(stream.identifier)} failed.")
+            stream.error()
 
     def send_stream_request(
         self,
@@ -804,7 +819,10 @@ class SlackBackend(ErrBot):
         :return Stream: object on which you can monitor the progress of it.
         """
         stream = Stream(user, fsource, name, size, stream_type)
-        log.debug(f"Requesting upload of {name} to {user.channelname} (size hint: {size}, stream type: {stream_type}).")
+        log.debug(
+            f"Requesting upload of {name} to {self._stream_target_name(user)} "
+            f"(size hint: {size}, stream type: {stream_type})."
+        )
         self.thread_pool.apply_async(self._slack_upload, (stream,))
         return stream
 

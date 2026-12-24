@@ -6,7 +6,7 @@ import sys
 import unittest
 from tempfile import mkdtemp
 
-from errbot.backends.base import STREAM_ERROR, STREAM_SUCCESSFULLY_TRANSFERED, Message, Stream
+from errbot.backends.base import STREAM_ERROR, STREAM_SUCCESSFULLY_TRANSFERED, Card, Message, Stream
 from errbot.bootstrap import bot_config_defaults
 from mock import MagicMock
 
@@ -638,3 +638,70 @@ class SlackTests(unittest.TestCase):
         stream = Stream(person_no_channel, io.BytesIO(b"fail"), name="fail.txt")
         self.slack._slack_upload(stream)
         self.assertEqual(stream.status, STREAM_ERROR)
+
+    def test_send_card_renders_markdown(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+        card = Card(
+            summary="**Summary**",
+            body="`some text` and **bold** [link](https://example.com)",
+            fields=(("Code", "`inline`"), ("Link", "[docs](https://errbot.io)")),
+            to=room,
+        )
+
+        self.slack.send_card(card)
+
+        self.slack.slack_web.chat_postMessage.assert_called_once()
+        kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
+        attachments = json.loads(kwargs["attachments"])
+        self.assertEqual(len(attachments), 1)
+        attachment = attachments[0]
+        self.assertEqual(attachment["mrkdwn_in"], ["text", "pretext", "fields"])
+        self.assertEqual(attachment["pretext"], "*Summary*")
+        self.assertEqual(attachment["text"], "`some text` and *bold* <https://example.com|link>")
+        self.assertEqual(
+            attachment["fields"],
+            [
+                {"title": "Code", "value": "`inline`", "short": True},
+                {"title": "Link", "value": "<https://errbot.io|docs>", "short": True},
+            ],
+        )
+
+    def test_send_card_empty_body(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+        card = Card(body="", to=room)
+
+        self.slack.send_card(card)
+
+        self.slack.slack_web.chat_postMessage.assert_called_once()
+        kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
+        attachments = json.loads(kwargs["attachments"])
+        self.assertEqual(len(attachments), 1)
+        attachment = attachments[0]
+        self.assertEqual(attachment["mrkdwn_in"], ["text", "pretext", "fields"])
+        self.assertEqual(attachment["text"], "")

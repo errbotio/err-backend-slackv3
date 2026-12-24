@@ -6,10 +6,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [0.4.0] Unreleased
 ### Added
+ - Add `.pre-commit-config.yaml`, packaging/entry-point discovery tests, and testing/development instructions in `README.md` (#117) (@sijis).
+### Changed
+ - Format source and test files with `ruff`/`isort`, add Ruff configuration to `pyproject.toml`, and update CI/tox Python versions (#116) (@sijis).
+ - Update runtime/dev dependencies, test Python 3.12–3.14 in CI/tox, and configure Ruff lint rules (#117) (@sijis).
 ### Fixed
- - Fix file uploads to Slack channels using raw channel ID (#71, #118).
- - Fix git clone, pip install, and BOT_EXTRA_BACKEND_DIR instructions in docs (#85, #119).
+ - Fix file uploads to Slack channels using raw channel ID (#71, #118) (@sijis).
+ - Fix git clone, pip install, and `BOT_EXTRA_BACKEND_DIR` instructions in docs (#85, #119) (@sijis).
 ### Removed
+ - Drop support for Python versions below 3.12 (#117) (@sijis).
 
 ## [0.3.2] 2025-09-11
 ### Added

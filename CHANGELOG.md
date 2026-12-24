@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 ### Fixed
  - Fix file uploads to Slack channels using raw channel ID (#71, #118).
+ - Fix git clone, pip install, and BOT_EXTRA_BACKEND_DIR instructions in docs (#85, #119).
 ### Removed
 
 ## [0.3.2] 2025-09-11

@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import os
@@ -5,9 +6,12 @@ import sys
 import unittest
 from tempfile import mkdtemp
 
-from errbot.backends.base import Message
+from errbot.backends.base import STREAM_ERROR, STREAM_SUCCESSFULLY_TRANSFERED, Message, Stream
 from errbot.bootstrap import bot_config_defaults
 from mock import MagicMock
+
+from slackv3.person import SlackPerson
+from slackv3.room import SlackRoom, SlackRoomOccupant
 
 log = logging.getLogger(__name__)
 
@@ -542,3 +546,95 @@ class SlackTests(unittest.TestCase):
 
         self.assertEqual(resp.body, EXAMPLE_UPDATE_MESSAGE.body)
         self.assertEqual(len(resp.extras["ts"]), 1)
+
+    def test_slack_upload_to_room_uses_raw_channel_id(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        self.slack.slack_web.files_upload_v2.return_value = {"ok": True}
+
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+        # SlackRoom.channelid is formatted as "<#C012AB3CD|general>", which Slack's files_upload_v2 rejects.
+        self.assertEqual(room.channelid, "<#C012AB3CD|general>")
+
+        stream = Stream(room, io.BytesIO(b"hello"), name="test.txt")
+        self.slack._slack_upload(stream)
+
+        self.slack.slack_web.files_upload_v2.assert_called_once_with(
+            channel="C012AB3CD", filename="test.txt", file=stream
+        )
+        self.assertEqual(stream.status, STREAM_SUCCESSFULLY_TRANSFERED)
+
+    def test_slack_upload_to_room_occupant(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.users_info.return_value = USER_INFO_OK
+        self.slack.slack_web.team_info.return_value = {"ok": True, "team": {"domain": "example"}}
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        self.slack.slack_web.files_upload_v2.return_value = {"ok": True}
+
+        occupant = SlackRoomOccupant(self.slack.slack_web, "W012A3CDE", "C012AB3CD", bot=self.slack)
+        stream = Stream(occupant, io.BytesIO(b"hello"), name="log.txt")
+        self.slack._slack_upload(stream)
+
+        self.slack.slack_web.files_upload_v2.assert_called_once_with(
+            channel="C012AB3CD", filename="log.txt", file=stream
+        )
+        self.assertEqual(stream.status, STREAM_SUCCESSFULLY_TRANSFERED)
+
+    def test_slack_upload_to_person_with_and_without_channelid(self):
+        self.slack.get_im_channel.cache_clear()
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.users_info.return_value = USER_INFO_OK
+        self.slack.slack_web.team_info.return_value = {"ok": True, "team": {"domain": "example"}}
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {"id": "D012AB3CD", "user": "W012A3CDE", "is_im": True, "is_mpim": False},
+        }
+        self.slack.slack_web.conversations_open.return_value = {"ok": True, "channel": {"id": "D99999999"}}
+        self.slack.slack_web.files_upload_v2.return_value = {"ok": True}
+
+        dm_person = SlackPerson(self.slack.slack_web, userid="W012A3CDE", channelid="D012AB3CD")
+        stream_dm = Stream(dm_person, io.BytesIO(b"dm"), name="dm.txt")
+        self.slack._slack_upload(stream_dm)
+        self.slack.slack_web.files_upload_v2.assert_called_with(channel="D012AB3CD", filename="dm.txt", file=stream_dm)
+        self.assertEqual(stream_dm.status, STREAM_SUCCESSFULLY_TRANSFERED)
+
+        person_no_channel = SlackPerson(self.slack.slack_web, userid="W012A3CDE")
+        stream_im = Stream(person_no_channel, io.BytesIO(b"im"), name="im.txt")
+        self.slack._slack_upload(stream_im)
+        self.slack.slack_web.files_upload_v2.assert_called_with(channel="D99999999", filename="im.txt", file=stream_im)
+        self.assertEqual(stream_im.status, STREAM_SUCCESSFULLY_TRANSFERED)
+
+    def test_slack_upload_sets_stream_error_on_exception(self):
+        self.slack.get_im_channel.cache_clear()
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.users_info.return_value = USER_INFO_OK
+        self.slack.slack_web.team_info.return_value = {"ok": True, "team": {"domain": "example"}}
+        self.slack.slack_web.conversations_open.return_value = {"ok": True, "channel": {"id": "D99999999"}}
+        self.slack.slack_web.files_upload_v2.side_effect = RuntimeError("slack error")
+
+        person_no_channel = SlackPerson(self.slack.slack_web, userid="W012A3CDE")
+        stream = Stream(person_no_channel, io.BytesIO(b"fail"), name="fail.txt")
+        self.slack._slack_upload(stream)
+        self.assertEqual(stream.status, STREAM_ERROR)

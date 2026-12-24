@@ -52,3 +52,35 @@ See the [slackv3 documentation](https://err-backend-slackv3.readthedocs.io/en/la
 ## Support
 
 If you need help for an `errbot-backend-slackv3` problem, open an issue at [github repository](https://github.com/errbotio/err-backend-slackv3)
+
+## Testing & Development
+
+Requires Python 3.12 or newer.
+
+1. Create a virtual environment and install the package and test dependencies:
+
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install . -r test-requirements.txt ruff pre-commit
+   ```
+
+2. Run the test suite:
+
+   ```bash
+   pytest -v tests/
+   ```
+
+3. Run linting, import sorting, and formatting checks (or install the git pre-commit hook):
+
+   ```bash
+   ruff check src/ tests/
+   ruff format --check src/ tests/
+   ```
+
+   To run checks automatically before every commit:
+
+   ```bash
+   pre-commit install
+   pre-commit run --all-files
+   ```

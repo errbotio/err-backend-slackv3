@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## [0.4.0] Unreleased
 ### Added
 ### Fixed
+ - Fix file uploads to Slack channels using raw channel ID (#71, #118).
 ### Removed
 
 ## [0.3.2] 2025-09-11

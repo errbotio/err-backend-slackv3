@@ -78,7 +78,12 @@ class SlackBackend(ErrBot):
 
         compact = config.COMPACT_OUTPUT if hasattr(config, "COMPACT_OUTPUT") else False
         self.md = slack_markdown_converter(compact)
+        self._md_lock = threading.Lock()
         self._register_identifiers_pickling()
+
+    def _convert_markdown(self, text: str) -> str:
+        with self._md_lock:
+            return self.md.reset().convert(text)
 
     def set_message_size_limit(self, limit=4096, hard_limit=40000):
         """
@@ -693,7 +698,7 @@ class SlackBackend(ErrBot):
 
             msgtype = "direct" if msg.is_direct else "channel"
             log.debug(f"Sending {msgtype} message to {to_humanreadable} ({to_channel_id}).")
-            body = self.md.convert(msg.body)
+            body = self._convert_markdown(msg.body)
             log.debug(f"Message size: {len(body)}.")
 
             parts = self.prepare_message_body(body, self.message_size_limit)
@@ -832,7 +837,7 @@ class SlackBackend(ErrBot):
         to_humanreadable, to_channel_id = self._prepare_message(card)
         attachment = {"mrkdwn_in": ["text", "pretext", "fields"]}
         if card.summary:
-            attachment["pretext"] = self.md.convert(card.summary)
+            attachment["pretext"] = self._convert_markdown(card.summary)
         if card.title:
             attachment["title"] = card.title
         if card.link:
@@ -847,10 +852,15 @@ class SlackBackend(ErrBot):
 
         if card.fields:
             attachment["fields"] = [
-                {"title": key, "value": self.md.convert(str(value)), "short": True} for key, value in card.fields
+                {
+                    "title": key,
+                    "value": None if value is None else self._convert_markdown(str(value)),
+                    "short": True,
+                }
+                for key, value in card.fields
             ]
 
-        body = self.md.convert(card.body) if card.body else ""
+        body = self._convert_markdown(card.body) if card.body else ""
         parts = self.prepare_message_body(body, self.message_size_limit)
         part_count = len(parts)
         footer = attachment.get("footer", "")

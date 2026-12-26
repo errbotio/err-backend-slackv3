@@ -1,3 +1,4 @@
+import concurrent.futures
 import io
 import json
 import logging
@@ -746,3 +747,80 @@ class SlackTests(unittest.TestCase):
                 self.assertEqual(len(attachments), 1)
                 self.assertEqual(attachments[0]["mrkdwn_in"], ["text", "pretext", "fields"])
                 self.assertEqual(attachments[0]["text"], expected)
+
+    def test_send_card_none_field_value_preserved(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+        card = Card(
+            body="Details",
+            to=room,
+            fields=(("Owner", None), ("Count", 0), ("Status", "**ok**")),
+        )
+
+        self.slack.send_card(card)
+
+        self.slack.slack_web.chat_postMessage.assert_called_once()
+        kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
+        attachment = json.loads(kwargs["attachments"])[0]
+        self.assertEqual(
+            attachment["fields"],
+            [
+                {"title": "Owner", "value": None, "short": True},
+                {"title": "Count", "value": "0", "short": True},
+                {"title": "Status", "value": "*ok*", "short": True},
+            ],
+        )
+
+    def test_markdown_reset_prevents_footnote_and_reference_leakage(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+
+        first = Card(
+            body="Hello[^1] and [secret][1]\n\n[^1]: Secret footnote\n[1]: https://secret.internal/private",
+            to=room,
+        )
+        second = Card(body="Unrelated card referencing [foo][1]", to=room)
+
+        self.slack.send_card(first)
+        self.slack.slack_web.chat_postMessage.reset_mock()
+        self.slack.send_card(second)
+
+        kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
+        attachment = json.loads(kwargs["attachments"])[0]
+        self.assertEqual(attachment["text"], "Unrelated card referencing [foo][1]")
+        self.assertNotIn("Secret footnote", attachment["text"])
+        self.assertNotIn("secret.internal", attachment["text"])
+
+    def test_convert_markdown_thread_safe(self):
+        def worker(i):
+            return self.slack._convert_markdown(f"**msg {i}** [link](https://example.com/{i})")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            results = list(executor.map(worker, range(100)))
+
+        for i, result in enumerate(results):
+            self.assertEqual(result, f"*msg {i}* <https://example.com/{i}|link>")

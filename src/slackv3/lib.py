@@ -96,3 +96,9 @@ def get_webclient_cache(webclient) -> TTLCache | None:
     """Return the shared TTLCache attached to a Slack WebClient, if present."""
     cache = getattr(webclient, "_errbot_cache", None)
     return cache if isinstance(cache, TTLCache) else None
+
+
+def extract_response_data(response):
+    """Return the plain dict payload from a SlackResponse, avoiding client/header retention."""
+    data = getattr(response, "data", None)
+    return data if isinstance(data, dict) else response

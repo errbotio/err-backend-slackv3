@@ -3,7 +3,7 @@ import sys
 
 from errbot.backends.base import Room, RoomDoesNotExistError, RoomError, RoomOccupant, UserDoesNotExistError
 
-from .lib import USER_IS_BOT_HELPTEXT, SlackAPIResponseError, get_webclient_cache
+from .lib import USER_IS_BOT_HELPTEXT, SlackAPIResponseError, extract_response_data, get_webclient_cache
 from .person import SlackPerson
 
 log = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ class SlackRoom(Room):
         if res is None:
             res = self._webclient.conversations_info(channel=channelid)
             if cache is not None and res["ok"] is True:
-                cache.set(cache_key, res)
+                cache.set(cache_key, extract_response_data(res))
         if res["ok"] is True:
             channel = res["channel"]
             self._cache = {

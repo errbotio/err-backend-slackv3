@@ -75,9 +75,12 @@ class SlackBackend(ErrBot):
 
         self.signing_secret = identity.get("signing_secret", None)
         self.app_token = identity.get("app_token", None)
-        self.cache_ttl = identity.get("cache_ttl", DEFAULT_CACHE_TTL)
-        self.cache_maxsize = identity.get("cache_maxsize", DEFAULT_CACHE_MAXSIZE)
-        self.rate_limit_retries = identity.get("rate_limit_retries", 3)
+        cache_ttl = identity.get("cache_ttl")
+        self.cache_ttl = DEFAULT_CACHE_TTL if cache_ttl is None else cache_ttl
+        cache_maxsize = identity.get("cache_maxsize")
+        self.cache_maxsize = DEFAULT_CACHE_MAXSIZE if cache_maxsize is None else cache_maxsize
+        rate_limit_retries = identity.get("rate_limit_retries")
+        self.rate_limit_retries = 3 if rate_limit_retries is None else rate_limit_retries
         self._api_cache = TTLCache(maxsize=self.cache_maxsize, ttl=self.cache_ttl)
 
         # Slack objects will be initialised in the serve_once method.
@@ -285,16 +288,24 @@ class SlackBackend(ErrBot):
 
         self.connect_callback()
 
+    def _clear_channel_name_caches(self) -> None:
+        self.channelid_to_channelname.cache_clear()
+        self.channelname_to_channelid.cache_clear()
+
     def invalidate_api_cache(self, namespace: str, key: str | None = None) -> None:
         """Manually invalidate a single cached Slack API entry or an entire namespace."""
         if key is None:
             self._api_cache.invalidate_prefix(namespace)
         else:
             self._api_cache.invalidate((namespace, key))
+        if namespace == "conversations_info":
+            self._clear_channel_name_caches()
 
     def clear_api_cache(self) -> None:
         """Clear all cached Slack API responses."""
         self._api_cache.clear()
+        self._clear_channel_name_caches()
+        self.get_im_channel.cache_clear()
 
     def _invalidate_cache_for_event(self, event: dict) -> None:
         event_type = event.get("type")
@@ -312,6 +323,7 @@ class SlackBackend(ErrBot):
             channel_id = channel.get("id") if isinstance(channel, dict) else channel
             if isinstance(channel_id, str):
                 self._api_cache.invalidate(("conversations_info", channel_id))
+                self._clear_channel_name_caches()
         elif event_type == "message":
             subtype = event.get("subtype")
             if subtype in (
@@ -329,6 +341,7 @@ class SlackBackend(ErrBot):
                 channel = event.get("channel")
                 if isinstance(channel, str):
                     self._api_cache.invalidate(("conversations_info", channel))
+                    self._clear_channel_name_caches()
         elif event_type == "user_change":
             user = event.get("user")
             user_id = user.get("id") if isinstance(user, dict) else user
@@ -379,6 +392,8 @@ class SlackBackend(ErrBot):
                 proxy=self.proxies,
                 auto_reconnect_enabled=True,
             )
+            if getattr(self.slack_rtm, "web_client", None) is not None:
+                self._configure_webclient(self.slack_rtm.web_client)
 
             @self.slack_rtm.on("*")
             def _rtm_generic_event_handler(client: RTMClient, event: dict):
@@ -493,7 +508,8 @@ class SlackBackend(ErrBot):
 
     def _rtm_handle_open(self, client: RTMClient, event: dict):
         """Register the bot identity when the RTM connection is established."""
-        self.bot_identifier = SlackPerson(client.web_client, event["self"]["id"])
+        self.slack_web = self._configure_webclient(client.web_client)
+        self.bot_identifier = SlackPerson(self.slack_web, event["self"]["id"])
 
     def _rtm_handle_presence_change(self, client: RTMClient, event: dict):
         """Event handler for the 'presence_change' event"""
@@ -552,7 +568,8 @@ class SlackBackend(ErrBot):
             return
 
         subtype = event.get("subtype", None)
-        self._invalidate_cache_for_event({"type": "message", **event})
+        if subtype:
+            self._invalidate_cache_for_event({"type": "message", **event})
 
         if subtype in ("message_deleted", "channel_topic", "message_replied"):
             log.debug(f"Message of type {subtype}, ignoring this event")

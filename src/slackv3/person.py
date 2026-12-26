@@ -3,7 +3,7 @@ import logging
 from errbot.backends.base import Person, RoomDoesNotExistError
 from slack_sdk.web import WebClient
 
-from .lib import get_webclient_cache
+from .lib import extract_response_data, get_webclient_cache
 
 log = logging.getLogger(__name__)
 
@@ -88,10 +88,9 @@ class SlackPerson(Person):
         if self._userid is None:
             raise ValueError("Unable to look up an undefined user id.")
 
-        self._user_info_loaded = True
-
         # Fix error while looking up shorter bot uid
         if len(self._userid) <= 3:
+            self._user_info_loaded = True
             return
 
         cache = get_webclient_cache(self._webclient)
@@ -101,14 +100,14 @@ class SlackPerson(Person):
             if res is None:
                 res = self._webclient.bots_info(bot=self._userid)
                 if cache is not None and res.get("ok"):
-                    cache.set(cache_key, res)
+                    cache.set(cache_key, extract_response_data(res))
         else:
             cache_key = ("users_info", self._userid)
             res = cache.get(cache_key) if (not refresh and cache is not None) else None
             if res is None:
                 res = self._webclient.users_info(user=self._userid)
                 if cache is not None and res.get("ok"):
-                    cache.set(cache_key, res)
+                    cache.set(cache_key, extract_response_data(res))
 
         if res["ok"] is False:
             log.error(f"Cannot find user with ID {self._userid}. Slack Error: {res['error']}")
@@ -135,13 +134,15 @@ class SlackPerson(Person):
                     if team_res is None:
                         team_res = self._webclient.team_info(team=team)
                         if cache is not None and team_res.get("ok"):
-                            cache.set(team_key, team_res)
+                            cache.set(team_key, extract_response_data(team_res))
                     if team_res["ok"]:
                         self._user_info["domain"] = team_res["team"]["domain"]
                     else:
                         log.warning(
                             f"Failed to fetch team information for userid {self._userid}. Slack error {team_res['ok']}"
                         )
+
+        self._user_info_loaded = True
 
     @property
     def channelid(self):
@@ -173,7 +174,7 @@ class SlackPerson(Person):
             if res is None:
                 res = self._webclient.conversations_info(channel=self.channelid)
                 if cache is not None and res.get("ok"):
-                    cache.set(cache_key, res)
+                    cache.set(cache_key, extract_response_data(res))
             if res["ok"] is False:
                 raise RoomDoesNotExistError(f"No channel with ID {self._channelid} exists.  Slack error {res['error']}")
             if res["channel"]["id"] != self._channelid:

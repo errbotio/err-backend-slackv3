@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## [0.4.0] Unreleased
 ### Added
  - Add `.pre-commit-config.yaml`, packaging/entry-point discovery tests, and testing/development instructions in `README.md` (#117) (@sijis).
+ - Add shared API TTL cache, lazy `SlackPerson` loading, and HTTP `429` retry handling (#3, #56, #122) (@sijis).
 ### Changed
  - Format source and test files with `ruff`/`isort`, add Ruff configuration to `pyproject.toml`, and update CI/tox Python versions (#116) (@sijis).
  - Update runtime/dev dependencies, test Python 3.12–3.14 in CI/tox, and configure Ruff lint rules (#117) (@sijis).

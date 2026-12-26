@@ -70,6 +70,56 @@ that will take a long time to reply fully to.
                 self._bot.remove_reaction(mess, "hourglass")
 
 
+API Cache and Plugin Behavior
+------------------------------------------------------------------------
+
+The ``slackv3`` backend shares a thread-safe LRU TTL cache across ``SlackPerson``, ``SlackRoom``,
+and ``SlackRoomOccupant`` lookups and attaches ``slack_sdk``'s ``RateLimitErrorRetryHandler`` to the
+``WebClient``.
+
+Effects on Plugins
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **Direct ``self._bot.slack_web`` calls bypass the cache:** Plugins calling Slack Web API methods
+  directly (for example, ``self._bot.slack_web.users_info(...)``) always receive fresh responses
+  from Slack, while still benefiting automatically from HTTP ``429`` retries.
+- **Lazy ``SlackPerson`` metadata loading:** ``userid``, ``aclattr``, ``person``, and ``channelid``
+  require no API calls. User profile fields (``username``, ``nick``, ``fullname``, ``email``, and
+  ``domain``) are fetched lazily on first property access and served from the shared cache when
+  available.
+- **Metadata staleness window:** External changes made directly in Slack may lag up to ``cache_ttl``
+  seconds (default ``300.0``) if the corresponding Slack event is not subscribed. Set
+  ``BOT_IDENTITY["cache_ttl"] = 0`` to disable caching.
+- **Blocking on HTTP ``429``:** With ``rate_limit_retries > 0`` (default ``3``), ``slack_sdk``
+  sleeps synchronously on the calling thread for ``Retry-After`` seconds and retries instead of
+  immediately raising ``SlackApiError``. Plugins that want to fail fast on rate limits can set
+  ``BOT_IDENTITY["rate_limit_retries"] = 0``.
+
+Manually Invalidating the Cache
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Plugins that know a cached Slack object has changed can invalidate a single entry, an entire
+namespace, or the full cache via ``self._bot``:
+
+.. code-block:: python
+
+    # Invalidate a single channel, user, or bot entry
+    self._bot.invalidate_api_cache("conversations_info", channel_id)
+    self._bot.invalidate_api_cache("users_info", user_id)
+    self._bot.invalidate_api_cache("bots_info", bot_id)
+
+    # Invalidate all entries in a namespace (for example, team_info)
+    self._bot.invalidate_api_cache("team_info")
+
+    # Clear the entire API cache (including channel name and IM channel lookup caches)
+    self._bot.clear_api_cache()
+
+Invalidating ``conversations_info`` (manually or via Slack channel events) also clears the backend's
+``channelid_to_channelname`` and ``channelname_to_channelid`` caches so renamed channels resolve
+immediately. You can also force a fresh lookup on an existing ``SlackPerson`` instance by calling
+``person._cache_user_info(refresh=True)`` or ``person._cache_channel_info(refresh=True)``.
+
+
 Getting to the underlying client library
 ------------------------------------------------------------------------
 

@@ -1,4 +1,11 @@
 import re
+import threading
+import time
+from collections import OrderedDict
+
+DEFAULT_CACHE_TTL = 300.0
+DEFAULT_CACHE_MAXSIZE = 4096
+_MISSING = object()
 
 USER_IS_BOT_HELPTEXT = (
     "Connected to Slack using a bot account, which cannot manage "
@@ -35,3 +42,57 @@ class SlackAPIResponseError(RuntimeError):
         """
         self.error = error
         super().__init__(*args, **kwargs)
+
+
+class TTLCache:
+    """Thread-safe bounded LRU cache with per-entry TTL expiration."""
+
+    def __init__(self, maxsize: int = DEFAULT_CACHE_MAXSIZE, ttl: float = DEFAULT_CACHE_TTL, clock=time.monotonic):
+        self.maxsize = maxsize
+        self.ttl = ttl
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._data: OrderedDict = OrderedDict()
+
+    def get(self, key, default=None):
+        if self.ttl <= 0 or self.maxsize <= 0:
+            return default
+        with self._lock:
+            entry = self._data.get(key, _MISSING)
+            if entry is _MISSING:
+                return default
+            expires_at, value = entry
+            if self._clock() >= expires_at:
+                del self._data[key]
+                return default
+            self._data.move_to_end(key)
+            return value
+
+    def set(self, key, value) -> None:
+        if self.ttl <= 0 or self.maxsize <= 0:
+            return
+        with self._lock:
+            self._data[key] = (self._clock() + self.ttl, value)
+            self._data.move_to_end(key)
+            while len(self._data) > self.maxsize:
+                self._data.popitem(last=False)
+
+    def invalidate(self, key) -> None:
+        with self._lock:
+            self._data.pop(key, None)
+
+    def invalidate_prefix(self, prefix) -> None:
+        with self._lock:
+            keys_to_remove = [k for k in self._data if isinstance(k, tuple) and k and k[0] == prefix]
+            for key in keys_to_remove:
+                del self._data[key]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+
+
+def get_webclient_cache(webclient) -> TTLCache | None:
+    """Return the shared TTLCache attached to a Slack WebClient, if present."""
+    cache = getattr(webclient, "_errbot_cache", None)
+    return cache if isinstance(cache, TTLCache) else None

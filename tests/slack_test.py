@@ -4,12 +4,17 @@ import json
 import logging
 import os
 import sys
+import threading
 import unittest
+import warnings
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tempfile import mkdtemp
+from urllib.parse import parse_qs, urlparse
 
 from errbot.backends.base import STREAM_ERROR, STREAM_SUCCESSFULLY_TRANSFERED, Card, Message, Stream
 from errbot.bootstrap import bot_config_defaults
 from mock import MagicMock
+from slack_sdk.web import WebClient
 
 from slackv3.person import SlackPerson
 from slackv3.room import SlackRoom, SlackRoomOccupant
@@ -666,11 +671,13 @@ class SlackTests(unittest.TestCase):
 
         self.slack.slack_web.chat_postMessage.assert_called_once()
         kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
-        attachments = json.loads(kwargs["attachments"])
+        attachments = kwargs["attachments"]
+        self.assertIsInstance(attachments, list)
         self.assertEqual(len(attachments), 1)
         attachment = attachments[0]
         self.assertEqual(attachment["mrkdwn_in"], ["text", "pretext", "fields"])
         self.assertEqual(attachment["pretext"], "*Summary*")
+        self.assertEqual(attachment["fallback"], "**Summary**")
         self.assertEqual(attachment["text"], "`some text` and *bold* <https://example.com|link>")
         self.assertEqual(
             attachment["fields"],
@@ -701,11 +708,13 @@ class SlackTests(unittest.TestCase):
 
         self.slack.slack_web.chat_postMessage.assert_called_once()
         kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
-        attachments = json.loads(kwargs["attachments"])
+        attachments = kwargs["attachments"]
+        self.assertIsInstance(attachments, list)
         self.assertEqual(len(attachments), 1)
         attachment = attachments[0]
         self.assertEqual(attachment["mrkdwn_in"], ["text", "pretext", "fields"])
         self.assertEqual(attachment["text"], "")
+        self.assertNotIn("fallback", attachment)
 
     def test_send_card_markdown_edge_cases(self):
         self.slack.slack_web = MagicMock()
@@ -743,10 +752,11 @@ class SlackTests(unittest.TestCase):
                 self.slack.send_card(Card(body=raw, to=room))
                 self.slack.slack_web.chat_postMessage.assert_called_once()
                 kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
-                attachments = json.loads(kwargs["attachments"])
+                attachments = kwargs["attachments"]
                 self.assertEqual(len(attachments), 1)
                 self.assertEqual(attachments[0]["mrkdwn_in"], ["text", "pretext", "fields"])
                 self.assertEqual(attachments[0]["text"], expected)
+                self.assertEqual(attachments[0]["fallback"], expected)
 
     def test_send_card_none_field_value_preserved(self):
         self.slack.slack_web = MagicMock()
@@ -773,7 +783,7 @@ class SlackTests(unittest.TestCase):
 
         self.slack.slack_web.chat_postMessage.assert_called_once()
         kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
-        attachment = json.loads(kwargs["attachments"])[0]
+        attachment = kwargs["attachments"][0]
         self.assertEqual(
             attachment["fields"],
             [
@@ -810,10 +820,142 @@ class SlackTests(unittest.TestCase):
         self.slack.send_card(second)
 
         kwargs = self.slack.slack_web.chat_postMessage.call_args.kwargs
-        attachment = json.loads(kwargs["attachments"])[0]
+        attachment = kwargs["attachments"][0]
         self.assertEqual(attachment["text"], "Unrelated card referencing [foo][1]")
         self.assertNotIn("Secret footnote", attachment["text"])
         self.assertNotIn("secret.internal", attachment["text"])
+
+    def test_send_card_fallback_precedence_and_multipart_isolation(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+
+        cases = [
+            (Card(summary="Sum", title="Title", body="Body", to=room), "Sum"),
+            (Card(title="Title", body="Body", to=room), "Title"),
+            (Card(body="Body text", to=room), "Body text"),
+            (
+                Card(body="", fields=(("Host", "web-01"), ("Owner", None), ("Status", "UP")), to=room),
+                "Host: web-01, Status: UP",
+            ),
+            (Card(body="", link="https://example.com", to=room), "https://example.com"),
+            (Card(body="", image="https://example.com/img.png", to=room), "https://example.com/img.png"),
+        ]
+        for card, expected_fallback in cases:
+            with self.subTest(expected_fallback=expected_fallback):
+                self.slack.slack_web.chat_postMessage.reset_mock()
+                self.slack.send_card(card)
+                attachment = self.slack.slack_web.chat_postMessage.call_args.kwargs["attachments"][0]
+                self.assertEqual(attachment["fallback"], expected_fallback)
+
+        # Multi-part card must not alias/mutate earlier attachment dicts
+        self.slack.slack_web.chat_postMessage.reset_mock()
+        orig_limit = self.slack.bot_config.MESSAGE_SIZE_LIMIT
+        try:
+            self.slack.bot_config.MESSAGE_SIZE_LIMIT = 12
+            self.slack.send_card(Card(body="aaaaaaaaaa\n\nbbbbbbbbbb", to=room))
+        finally:
+            self.slack.bot_config.MESSAGE_SIZE_LIMIT = orig_limit
+
+        calls = self.slack.slack_web.chat_postMessage.call_args_list
+        self.assertEqual(len(calls), 2)
+        att0 = calls[0].kwargs["attachments"][0]
+        att1 = calls[1].kwargs["attachments"][0]
+        self.assertIsNot(att0, att1)
+        self.assertEqual(att0["text"].strip(), "aaaaaaaaaa")
+        self.assertEqual(att0["fallback"], "aaaaaaaaaa")
+        self.assertEqual(att0["footer"], " [1/2]")
+        self.assertEqual(att1["text"].strip(), "bbbbbbbbbb")
+        self.assertEqual(att1["fallback"], "bbbbbbbbbb")
+        self.assertEqual(att1["footer"], " [2/2]")
+
+    def test_send_card_real_webclient_emits_no_slack_sdk_warning(self):
+        captured = []
+
+        class MockSlackHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_POST(self):
+                parsed = urlparse(self.path)
+                clen = int(self.headers.get("Content-Length", 0))
+                raw = self.rfile.read(clen).decode("utf-8") if clen else ""
+                if "application/json" in self.headers.get("Content-Type", ""):
+                    payload = json.loads(raw)
+                else:
+                    payload = {k: v[0] for k, v in parse_qs(raw).items()}
+                method = parsed.path.removeprefix("/api/")
+                if method == "conversations.info":
+                    body = json.dumps(
+                        {
+                            "ok": True,
+                            "channel": {
+                                "id": "C012AB3CD",
+                                "name": "general",
+                                "topic": {"value": ""},
+                                "purpose": {"value": ""},
+                                "is_private": False,
+                                "is_im": False,
+                                "is_mpim": False,
+                            },
+                        }
+                    ).encode("utf-8")
+                else:
+                    captured.append((method, payload))
+                    body = json.dumps({"ok": True, "ts": "123.456"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), MockSlackHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            self.slack.slack_web = WebClient(token="xoxb-test-token", base_url=f"http://127.0.0.1:{port}/api/")
+            room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+            card = Card(
+                summary="**Deploy**",
+                title="Release v1",
+                body="Deployed **v1** [notes](https://example.com)",
+                fields=(("Env", "prod"), ("Owner", None)),
+                to=room,
+            )
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                self.slack.send_card(card)
+
+            self.assertEqual(caught, [])
+            self.assertEqual(len(captured), 1)
+            method, payload = captured[0]
+            self.assertEqual(method, "chat.postMessage")
+            wire_attachments = payload["attachments"]
+            if isinstance(wire_attachments, str):
+                wire_attachments = json.loads(wire_attachments)
+            self.assertEqual(len(wire_attachments), 1)
+            self.assertEqual(wire_attachments[0]["fallback"], "**Deploy**")
+            self.assertEqual(wire_attachments[0]["pretext"], "*Deploy*")
+            self.assertEqual(wire_attachments[0]["text"], "Deployed *v1* <https://example.com|notes>")
+            self.assertNotIn("text", payload)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
     def test_convert_markdown_thread_safe(self):
         def worker(i):

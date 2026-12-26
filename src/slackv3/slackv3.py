@@ -831,6 +831,20 @@ class SlackBackend(ErrBot):
         self.thread_pool.apply_async(self._slack_upload, (stream,))
         return stream
 
+    @staticmethod
+    def _card_fallback_text(card: Card, part_text: str) -> str:
+        for candidate in (card.summary, card.title, part_text):
+            if candidate and candidate.strip():
+                return candidate.strip()
+        if card.fields:
+            field_parts = [f"{key}: {value}" for key, value in card.fields if value is not None]
+            if field_parts:
+                return ", ".join(field_parts)
+        for candidate in (card.link, card.image):
+            if candidate and candidate.strip():
+                return candidate.strip()
+        return ""
+
     def send_card(self, card: Card):
         if isinstance(card.to, RoomOccupant):
             card.to = card.to.room
@@ -865,12 +879,16 @@ class SlackBackend(ErrBot):
         part_count = len(parts)
         footer = attachment.get("footer", "")
         for i in range(part_count):
+            part_attachment = dict(attachment)
             if part_count > 1:
-                attachment["footer"] = f"{footer} [{i + 1}/{part_count}]"
-            attachment["text"] = parts[i]
+                part_attachment["footer"] = f"{footer} [{i + 1}/{part_count}]"
+            part_attachment["text"] = parts[i]
+            fallback = self._card_fallback_text(card, parts[i])
+            if fallback:
+                part_attachment["fallback"] = fallback
             data = {
                 "channel": to_channel_id,
-                "attachments": json.dumps([attachment]),
+                "attachments": [part_attachment],
                 "link_names": "1",
                 "as_user": "true",
             }

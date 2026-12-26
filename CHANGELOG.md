@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
  - Fix git clone, pip install, and `BOT_EXTRA_BACKEND_DIR` instructions in docs (#85, #119) (@sijis).
  - Render Markdown and enable `mrkdwn_in` in `send_card()` (#42, #121) (@sijis).
  - Fix Markdown converter state leakage/thread safety and preserve `None` field values in `send_card()` (#123) (@sijis).
+ - Add attachment `fallback` text and pass `attachments` as a list to support `slack_sdk`'s `chat_postMessage()` signature in `send_card()` (#124) (@sijis).
 ### Removed
  - Drop support for Python versions below 3.12 (#117) (@sijis).
 

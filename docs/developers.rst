@@ -111,10 +111,12 @@ namespace, or the full cache via ``self._bot``:
     # Invalidate all entries in a namespace (for example, team_info)
     self._bot.invalidate_api_cache("team_info")
 
-    # Clear the entire API cache
+    # Clear the entire API cache (including channel name and IM channel lookup caches)
     self._bot.clear_api_cache()
 
-You can also force a fresh lookup on an existing ``SlackPerson`` instance by calling
+Invalidating ``conversations_info`` (manually or via Slack channel events) also clears the backend's
+``channelid_to_channelname`` and ``channelname_to_channelid`` caches so renamed channels resolve
+immediately. You can also force a fresh lookup on an existing ``SlackPerson`` instance by calling
 ``person._cache_user_info(refresh=True)`` or ``person._cache_channel_info(refresh=True)``.
 
 

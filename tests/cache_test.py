@@ -309,6 +309,75 @@ class TestSharedApiCache:
         assert webclient._errbot_cache.maxsize == 2048
         assert not any(isinstance(h, RateLimitErrorRetryHandler) for h in webclient.retry_handlers)
 
+    def test_none_config_options_fall_back_to_defaults(self):
+        backend = SlackBackend(_make_config(cache_ttl=None, cache_maxsize=None, rate_limit_retries=None))
+        assert backend.cache_ttl == DEFAULT_CACHE_TTL
+        assert backend.cache_maxsize == DEFAULT_CACHE_MAXSIZE
+        assert backend.rate_limit_retries == 3
+
+    def test_lazy_person_retries_after_transient_exception(self):
+        client = self._make_cached_client()
+        attempts = {"count": 0}
+
+        def flaky_users_info(user):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("transient network failure")
+            return _user_info_ok(user_id=user, display_name="recovered")
+
+        client.users_info.side_effect = flaky_users_info
+        client.team_info.return_value = {"ok": True, "team": {"domain": "example"}}
+
+        person = SlackPerson(client, userid="U12345678")
+        try:
+            _ = person.username
+            raise AssertionError("Expected RuntimeError on first attempt")
+        except RuntimeError:
+            pass
+
+        assert person.username == "recovered"
+        assert attempts["count"] == 2
+
+    def test_channel_rename_and_clear_sync_lru_helper_caches(self):
+        backend = SlackBackend(_make_config())
+        client = self._make_cached_client()
+        backend._api_cache = client._errbot_cache
+        backend.slack_web = client
+
+        channel_state = {"name": "general"}
+        client.conversations_info.side_effect = lambda channel: _channel_info_ok(
+            channel_id=channel, name=channel_state["name"]
+        )
+        client.conversations_open.return_value = {"ok": True, "channel": {"id": "D012AB3CD"}}
+
+        assert backend.channelid_to_channelname("C012AB3CD") == "general"
+        assert backend.get_im_channel("U012AB3CD") == "D012AB3CD"
+
+        channel_state["name"] = "renamed-general"
+        backend._generic_wrapper(
+            {"event": {"type": "channel_rename", "channel": {"id": "C012AB3CD", "name": "renamed-general"}}}
+        )
+        assert backend.channelid_to_channelname("C012AB3CD") == "renamed-general"
+
+        channel_state["name"] = "manual-general"
+        backend.invalidate_api_cache("conversations_info", "C012AB3CD")
+        assert backend.channelid_to_channelname("C012AB3CD") == "manual-general"
+
+        client.conversations_open.return_value = {"ok": True, "channel": {"id": "D99999999"}}
+        backend.clear_api_cache()
+        assert backend.get_im_channel("U012AB3CD") == "D99999999"
+
+    def test_rtm_handle_open_configures_webclient(self):
+        backend = SlackBackend(_make_config())
+        rtm_client = MagicMock()
+        rtm_client.web_client = WebClient(token="xoxb-test-token")
+
+        backend._rtm_handle_open(rtm_client, {"self": {"id": "UBOT12345"}})
+        assert backend.slack_web is rtm_client.web_client
+        assert rtm_client.web_client._errbot_cache is backend._api_cache
+        assert any(isinstance(h, RateLimitErrorRetryHandler) for h in rtm_client.web_client.retry_handlers)
+        assert backend.bot_identifier.userid == "UBOT12345"
+
 
 class TestLargeRoomHttpSimulation:
     def test_1200_user_room_lazy_loading_cache_and_429_retry(self):
@@ -423,6 +492,11 @@ class TestLargeRoomHttpSimulation:
                 "users.info": 1201,
                 "team.info": 1,
             }
+
+            # Verify cached entries store plain dicts (not SlackResponse wrappers with _client/headers)
+            assert type(backend._api_cache.get(("conversations_info", "C012AB3CD"))) is dict
+            assert type(backend._api_cache.get(("users_info", "U000000"))) is dict
+            assert type(backend._api_cache.get(("team_info", "T012AB3C4"))) is dict
 
             # Pass 2: warm cache with DEFAULT_CACHE_MAXSIZE = 4096 (no LRU thrashing)
             with lock:

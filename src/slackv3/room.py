@@ -3,7 +3,7 @@ import sys
 
 from errbot.backends.base import Room, RoomDoesNotExistError, RoomError, RoomOccupant, UserDoesNotExistError
 
-from .lib import USER_IS_BOT_HELPTEXT, SlackAPIResponseError
+from .lib import USER_IS_BOT_HELPTEXT, SlackAPIResponseError, get_webclient_cache
 from .person import SlackPerson
 
 log = logging.getLogger(__name__)
@@ -88,7 +88,13 @@ class SlackRoom(Room):
         Reference:
             https://api.slack.com/methods/conversations.info
         """
-        res = self._webclient.conversations_info(channel=channelid)
+        cache = get_webclient_cache(self._webclient)
+        cache_key = ("conversations_info", channelid)
+        res = cache.get(cache_key) if cache is not None else None
+        if res is None:
+            res = self._webclient.conversations_info(channel=channelid)
+            if cache is not None and res["ok"] is True:
+                cache.set(cache_key, res)
         if res["ok"] is True:
             channel = res["channel"]
             self._cache = {
@@ -131,6 +137,8 @@ class SlackRoom(Room):
         try:
             self._webclient.conversations_join(channel=self.id)
             join_failure = False
+            if (cache := get_webclient_cache(self._webclient)) is not None:
+                cache.invalidate(("conversations_info", self.id))
         except SlackApiError as e:
             log.error(f"Unable to join '{self.name}'. Slack API Error {str(e)}")
         except BotUserAccessError:
@@ -148,6 +156,8 @@ class SlackRoom(Room):
                 raise RoomError(f"Unable to leave channel. {USER_IS_BOT_HELPTEXT}")
             else:
                 raise RoomError(e)
+        if (cache := get_webclient_cache(self._webclient)) is not None:
+            cache.invalidate(("conversations_info", self.id))
         self._id = None
 
     def create(self, private=False):
@@ -173,6 +183,8 @@ class SlackRoom(Room):
                 raise RoomError(f"Unable to archive channel. {USER_IS_BOT_HELPTEXT}")
             else:
                 raise RoomError(e)
+        if (cache := get_webclient_cache(self._webclient)) is not None:
+            cache.invalidate(("conversations_info", self.id))
         self._id = None
 
     @property
@@ -201,6 +213,8 @@ class SlackRoom(Room):
         res = self._webclient.conversations_setTopic(channel=self.id, topic=topic)
         if res["ok"] is True:
             self._cache["topic"] = topic
+            if (cache := get_webclient_cache(self._webclient)) is not None:
+                cache.invalidate(("conversations_info", self.id))
         else:
             log.error(f"Unable to set topic.  Slack error {res['error']}")
 
@@ -214,6 +228,8 @@ class SlackRoom(Room):
         res = self._webclient.conversations_setPurpose(channel=self.id, purpose=purpose)
         if res["ok"] is True:
             self._cache["purpose"] = purpose
+            if (cache := get_webclient_cache(self._webclient)) is not None:
+                cache.invalidate(("conversations_info", self.id))
         else:
             log.error(f"Unable to set purpose.  Slack error {res['error']}")
 

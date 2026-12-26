@@ -251,7 +251,7 @@ class SlackPersonTests(unittest.TestCase):
         self.assertEqual(self.p.username, "")
         self.assertEqual(self.p.username, "")
         self.webclient.users_info.assert_called_with(user=self.userid)
-        self.assertEqual(self.webclient.users_info.call_count, 2)
+        self.assertEqual(self.webclient.users_info.call_count, 1)
 
     def test_fullname(self):
         self.assertEqual(self.p.fullname, "Egon Spengler")
@@ -264,7 +264,7 @@ class SlackPersonTests(unittest.TestCase):
         self.assertEqual(self.p.fullname, "")
         self.assertEqual(self.p.fullname, "")
         self.webclient.users_info.assert_called_with(user=self.userid)
-        self.assertEqual(self.webclient.users_info.call_count, 2)
+        self.assertEqual(self.webclient.users_info.call_count, 1)
 
     def test_email(self):
         self.assertEqual(self.p.email, "spengler@ghostbusters.example.com")
@@ -277,7 +277,7 @@ class SlackPersonTests(unittest.TestCase):
         self.assertEqual(self.p.email, "")
         self.assertEqual(self.p.email, "")
         self.webclient.users_info.assert_called_with(user=self.userid)
-        self.assertEqual(self.webclient.users_info.call_count, 2)
+        self.assertEqual(self.webclient.users_info.call_count, 1)
 
     def test_channelname(self):
         self.assertEqual(self.p.channelid, self.channelid)

@@ -27,7 +27,14 @@ from errbot.core import ErrBot
 from errbot.core_plugins import flask_app
 from errbot.utils import split_string_after
 
-from slackv3.lib import COLORS, SLACK_CLIENT_CHANNEL_HYPERLINK, SlackAPIResponseError
+from slackv3.lib import (
+    COLORS,
+    DEFAULT_CACHE_MAXSIZE,
+    DEFAULT_CACHE_TTL,
+    SLACK_CLIENT_CHANNEL_HYPERLINK,
+    SlackAPIResponseError,
+    TTLCache,
+)
 from slackv3.markdown import slack_markdown_converter
 from slackv3.person import SlackPerson
 from slackv3.room import SlackBot, SlackRoom, SlackRoomBot, SlackRoomOccupant
@@ -35,6 +42,7 @@ from slackv3.room import SlackBot, SlackRoom, SlackRoomBot, SlackRoomOccupant
 log = logging.getLogger(__name__)
 
 try:
+    from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler
     from slack_sdk.rtm.v2 import RTMClient
     from slack_sdk.socket_mode import SocketModeClient
     from slack_sdk.socket_mode.request import SocketModeRequest
@@ -67,6 +75,10 @@ class SlackBackend(ErrBot):
 
         self.signing_secret = identity.get("signing_secret", None)
         self.app_token = identity.get("app_token", None)
+        self.cache_ttl = identity.get("cache_ttl", DEFAULT_CACHE_TTL)
+        self.cache_maxsize = identity.get("cache_maxsize", DEFAULT_CACHE_MAXSIZE)
+        self.rate_limit_retries = identity.get("rate_limit_retries", 3)
+        self._api_cache = TTLCache(maxsize=self.cache_maxsize, ttl=self.cache_ttl)
 
         # Slack objects will be initialised in the serve_once method.
         self.auth = None
@@ -273,8 +285,68 @@ class SlackBackend(ErrBot):
 
         self.connect_callback()
 
+    def invalidate_api_cache(self, namespace: str, key: str | None = None) -> None:
+        """Manually invalidate a single cached Slack API entry or an entire namespace."""
+        if key is None:
+            self._api_cache.invalidate_prefix(namespace)
+        else:
+            self._api_cache.invalidate((namespace, key))
+
+    def clear_api_cache(self) -> None:
+        """Clear all cached Slack API responses."""
+        self._api_cache.clear()
+
+    def _invalidate_cache_for_event(self, event: dict) -> None:
+        event_type = event.get("type")
+        if event_type in (
+            "channel_rename",
+            "group_rename",
+            "channel_archive",
+            "channel_unarchive",
+            "channel_deleted",
+            "group_archive",
+            "group_unarchive",
+            "group_deleted",
+        ):
+            channel = event.get("channel")
+            channel_id = channel.get("id") if isinstance(channel, dict) else channel
+            if isinstance(channel_id, str):
+                self._api_cache.invalidate(("conversations_info", channel_id))
+        elif event_type == "message":
+            subtype = event.get("subtype")
+            if subtype in (
+                "channel_topic",
+                "channel_purpose",
+                "channel_name",
+                "channel_archive",
+                "channel_unarchive",
+                "group_topic",
+                "group_purpose",
+                "group_name",
+                "group_archive",
+                "group_unarchive",
+            ):
+                channel = event.get("channel")
+                if isinstance(channel, str):
+                    self._api_cache.invalidate(("conversations_info", channel))
+        elif event_type == "user_change":
+            user = event.get("user")
+            user_id = user.get("id") if isinstance(user, dict) else user
+            if isinstance(user_id, str):
+                self._api_cache.invalidate(("users_info", user_id))
+        elif event_type in ("team_domain_change", "team_rename"):
+            self._api_cache.invalidate_prefix("team_info")
+
+    def _configure_webclient(self, webclient: WebClient) -> WebClient:
+        webclient._errbot_cache = self._api_cache
+        if self.rate_limit_retries > 0 and not any(
+            isinstance(handler, RateLimitErrorRetryHandler) for handler in webclient.retry_handlers
+        ):
+            webclient.retry_handlers.append(RateLimitErrorRetryHandler(max_retry_count=self.rate_limit_retries))
+        return webclient
+
     def serve_once(self):
-        self.slack_web = WebClient(token=self.token, proxy=self.proxies)
+        self.slack_web = self._configure_webclient(WebClient(token=self.token, proxy=self.proxies))
 
         log.info("Verifying authentication token")
         self.auth = self.slack_web.auth_test()
@@ -312,6 +384,7 @@ class SlackBackend(ErrBot):
             def _rtm_generic_event_handler(client: RTMClient, event: dict):
                 """Calls the rtm event handler based on the event type"""
                 log.debug("Received rtm event: {}".format(str(event)))
+                self._invalidate_cache_for_event(event)
                 event_type = event["type"]
                 try:
                     event_handler = getattr(self, f"_rtm_handle_{event_type}")
@@ -364,6 +437,7 @@ class SlackBackend(ErrBot):
         log.debug("Received event: {}".format(str(event_data)))
         try:
             event = event_data["event"]
+            self._invalidate_cache_for_event(event)
             event_type = event["type"]
 
             try:
@@ -401,7 +475,7 @@ class SlackBackend(ErrBot):
 
     def _rtm_handle_hello(self, client: RTMClient, event: dict):
         """Event handler for the 'hello' event"""
-        self.slack_web = client.web_client
+        self.slack_web = self._configure_webclient(client.web_client)
         self.connect_callback()
         self.callback_presence(Presence(identifier=self.bot_identifier, status=ONLINE))
 
@@ -478,6 +552,7 @@ class SlackBackend(ErrBot):
             return
 
         subtype = event.get("subtype", None)
+        self._invalidate_cache_for_event({"type": "message", **event})
 
         if subtype in ("message_deleted", "channel_topic", "message_replied"):
             log.debug(f"Message of type {subtype}, ignoring this event")

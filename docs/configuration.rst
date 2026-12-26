@@ -121,6 +121,60 @@ Ensure the bot is also subscribed to the following events:
 - `message.groups`
 - `message.im`
 
+API Caching and Rate-Limit Retry
+------------------------------------------------------------------------
+
+``slackv3`` caches repeated read-only Slack Web API lookups (``conversations.info``, ``users.info``,
+``bots.info``, and ``team.info``) in an in-memory, thread-safe LRU TTL cache and attaches
+``slack_sdk``'s ``RateLimitErrorRetryHandler`` to automatically retry HTTP ``429`` responses using
+Slack's ``Retry-After`` header.
+
+You can tune or disable these behaviors with optional keys in ``BOT_IDENTITY``:
+
+.. code-block:: python
+
+    BOT_IDENTITY = {
+        "token": "xoxb-...",
+        "signing_secret": "<hexadecimal value>",
+        "app_token": "xapp-...",
+        # Optional caching & retry tuning (defaults shown):
+        "cache_ttl": 300.0,       # Seconds to keep cached responses (0 disables caching)
+        "cache_maxsize": 4096,    # Maximum number of cached API responses (LRU eviction)
+        "rate_limit_retries": 3,  # Max automatic retries on HTTP 429 (0 disables retries)
+    }
+
+Memory Estimates for ``cache_maxsize``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each cached Slack API response dictionary uses roughly 1–3 KB of Python memory depending on workspace
+and user profile size. Total memory is bounded by both ``cache_maxsize`` (oldest entries are evicted
+when full) and ``cache_ttl``:
+
+- ``4096`` entries (default): ~4–12 MB
+- ``10000`` entries: ~10–30 MB
+- ``50000`` entries: ~50–150 MB
+
+Event-Driven Cache Invalidation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Channel metadata changes made by the bot (``room.topic =``, ``room.purpose =``, ``room.join()``,
+``room.leave()``, and ``room.destroy()``) invalidate the corresponding cache entry immediately.
+
+For changes made directly in Slack, the backend automatically invalidates affected cache entries if the
+Slack app is subscribed to these optional events:
+
+- ``channel_rename``, ``group_rename``
+- ``channel_archive``, ``channel_unarchive``, ``channel_deleted``
+- ``group_archive``, ``group_unarchive``, ``group_deleted``
+- ``user_change``
+- ``team_domain_change``, ``team_rename``
+
+Message subtypes for channel topic, purpose, name, and archive updates (``channel_topic``,
+``channel_purpose``, ``channel_name``, ``channel_archive``, ``channel_unarchive``, and their
+``group_*`` equivalents) also invalidate the channel entry automatically. If an event is not
+subscribed, ``cache_ttl`` serves as an automatic fallback.
+
+
 Bot Admins
 ------------------------------------------------------------------------
 Slack changed the way users are uniquely identified from display name ``@some_name`` to user id ``Uxxxxxx``. Errbot configuration will need to be updated before administrators can be correctly identified against the ACL sets.

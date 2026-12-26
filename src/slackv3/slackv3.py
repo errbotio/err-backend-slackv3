@@ -830,9 +830,9 @@ class SlackBackend(ErrBot):
         if isinstance(card.to, RoomOccupant):
             card.to = card.to.room
         to_humanreadable, to_channel_id = self._prepare_message(card)
-        attachment = {}
+        attachment = {"mrkdwn_in": ["text", "pretext", "fields"]}
         if card.summary:
-            attachment["pretext"] = card.summary
+            attachment["pretext"] = self.md.convert(card.summary)
         if card.title:
             attachment["title"] = card.title
         if card.link:
@@ -846,9 +846,12 @@ class SlackBackend(ErrBot):
             attachment["color"] = COLORS[card.color] if card.color in COLORS else card.color
 
         if card.fields:
-            attachment["fields"] = [{"title": key, "value": value, "short": True} for key, value in card.fields]
+            attachment["fields"] = [
+                {"title": key, "value": self.md.convert(str(value)), "short": True} for key, value in card.fields
+            ]
 
-        parts = self.prepare_message_body(card.body, self.message_size_limit)
+        body = self.md.convert(card.body) if card.body else ""
+        parts = self.prepare_message_body(body, self.message_size_limit)
         part_count = len(parts)
         footer = attachment.get("footer", "")
         for i in range(part_count):

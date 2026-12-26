@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Fixed
  - Fix file uploads to Slack channels using raw channel ID (#71, #118) (@sijis).
  - Fix git clone, pip install, and `BOT_EXTRA_BACKEND_DIR` instructions in docs (#85, #119) (@sijis).
+ - Render Markdown and enable `mrkdwn_in` in `send_card()` (#42, #121) (@sijis).
 ### Removed
  - Drop support for Python versions below 3.12 (#117) (@sijis).
 

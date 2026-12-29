@@ -85,7 +85,7 @@ The following table lists these attributes for the official backends, along with
 Backend                                       Library                          Attribute(s)
 ============================================  ===============================  ====================================================
 :class:`~errbot.backends.irc`                 `irc`_                           ``self._bot.conn`` ``self._bot.conn.connection``
-:class:`~errbot.backends.slackv3`             `slacksdk`_, `_slackeventsapi`_  ``self._bot.slack_sdk`` ``self._bot.slackeventsapi``
+:class:`~errbot.backends.slackv3`             `slacksdk`_, `slackeventsapi`_   ``self._bot.slack_web``
 :class:`~errbot.backends.telegram_messenger`  `telegram-python-bot`_           ``self._bot.telegram``
 :class:`~errbot.backends.xmpp`                `slixmpp`_                       ``self._bot.conn``
 ============================================  ===============================  ====================================================
@@ -95,3 +95,53 @@ Backend                                       Library                          A
 .. _slacksdk: https://slack.dev/python-slack-sdk/
 .. _slackeventsapi: https://github.com/slackapi/python-slack-events-api
 .. _slixmpp: https://pypi.org/project/slixmpp
+
+
+Using Slack Bookmarks
+------------------------------------------------------------------------
+
+Slack's channel bookmark endpoints are available directly on the underlying
+``slack_sdk.WebClient`` exposed at ``self._bot.slack_web``:
+
+- ``bookmarks_add(channel_id=..., title=..., type="link", link=..., emoji=...)``
+- ``bookmarks_list(channel_id=...)``
+- ``bookmarks_edit(bookmark_id=..., channel_id=..., title=..., link=..., emoji=...)``
+- ``bookmarks_remove(bookmark_id=..., channel_id=...)``
+
+Your Slack app must have the ``bookmarks:read`` and/or ``bookmarks:write`` bot
+OAuth scopes, and the bot must be a member of the target channel.
+
+.. code-block:: python
+
+    from errbot import BotPlugin, botcmd
+
+
+    class BookmarkPlugin(BotPlugin):
+        @botcmd
+        def add_bookmark(self, msg, args):
+            """Add a link bookmark to the current channel."""
+            if self._bot.mode != "slackv3":
+                return "Bookmarks are only supported on Slack."
+
+            channel_id = msg.to.id if msg.is_group else msg.frm.channelid
+            resp = self._bot.slack_web.bookmarks_add(
+                channel_id=channel_id,
+                title="Errbot Docs",
+                type="link",
+                link="https://errbot.readthedocs.io/",
+            )
+            bookmark_id = resp["bookmark"]["id"]
+            return f"Added bookmark `{bookmark_id}`."
+
+        @botcmd
+        def list_bookmarks(self, msg, args):
+            """List bookmarks in the current channel."""
+            if self._bot.mode != "slackv3":
+                return "Bookmarks are only supported on Slack."
+
+            channel_id = msg.to.id if msg.is_group else msg.frm.channelid
+            resp = self._bot.slack_web.bookmarks_list(channel_id=channel_id)
+            bookmarks = resp.get("bookmarks", [])
+            if not bookmarks:
+                return "No bookmarks found."
+            return "\n".join(f"- {b['title']}: {b.get('link', '')}" for b in bookmarks)

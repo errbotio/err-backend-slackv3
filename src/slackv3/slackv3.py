@@ -512,6 +512,7 @@ class SlackBackend(ErrBot):
             text,
             extras={
                 "attachments": event.get("attachments"),
+                "is_edit": subtype == "message_changed",
                 "slack_event": event,
             },
         )

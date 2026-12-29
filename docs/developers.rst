@@ -70,6 +70,42 @@ that will take a long time to reply fully to.
                 self._bot.remove_reaction(mess, "hourglass")
 
 
+Detecting Edited Messages
+------------------------------------------------------------------------
+
+When a Slack user edits an existing message (without Slack auto-expanding a link attachment),
+Slack emits a ``message_changed`` event and the backend dispatches it again to plugins.
+``slackv3`` sets ``msg.extras["is_edit"]`` to ``True`` on edited messages (``False`` on new
+messages), and attaches the raw Slack payload under ``msg.extras["slack_event"]``.
+
+Using ``msg.extras.get("is_edit")`` is safe across all Errbot backends (returning ``None`` on
+backends that do not set it):
+
+.. code-block:: python
+
+    import re
+    from errbot import BotPlugin, re_botcmd
+
+
+    class TicketPlugin(BotPlugin):
+        @re_botcmd(pattern=r"ticket #(\d+)")
+        def show_ticket(self, msg, match):
+            # Skip edited messages to avoid duplicate replies
+            if msg.extras.get("is_edit"):
+                return
+            return f"Details for ticket #{match.group(1)}..."
+
+If a plugin needs to compare the edited text against the previous message, inspect
+``msg.extras["slack_event"].get("previous_message")``:
+
+.. code-block:: python
+
+    if msg.extras.get("is_edit"):
+        prev_text = msg.extras.get("slack_event", {}).get("previous_message", {}).get("text", "")
+        if prev_text == msg.body:
+            return
+
+
 Getting to the underlying client library
 ------------------------------------------------------------------------
 

@@ -966,3 +966,93 @@ class SlackTests(unittest.TestCase):
 
         for i, result in enumerate(results):
             self.assertEqual(result, f"*msg {i}* <https://example.com/{i}|link>")
+
+    def test_handle_message_sets_is_edit_extra(self):
+        webclient = MagicMock()
+        webclient.conversations_info.side_effect = lambda channel: {
+            "ok": True,
+            "channel": {**CONVERSATION_INFO_PUBLIC_OK["channel"], "id": channel},
+        }
+        webclient.users_info.return_value = USER_INFO_OK
+        webclient.team_info.return_value = {"ok": True, "team": {"domain": "example"}}
+        self.slack.slack_web = webclient
+        self.slack.bot_identifier = MagicMock(userid="UBOT")
+        self.slack.callback_message = MagicMock()
+        self.slack.callback_mention = MagicMock()
+
+        # Regular channel message -> is_edit is False
+        normal_event = {
+            "type": "message",
+            "channel": "C0XXXXY6P",
+            "user": "W012A3CDE",
+            "text": "ticket #1234",
+            "ts": "1627072090.000100",
+        }
+        self.slack._handle_message(webclient, normal_event)
+        normal_msg = self.slack.callback_message.call_args.args[0]
+        self.assertIs(normal_msg.extras["is_edit"], False)
+        self.assertEqual(normal_msg.body, "ticket #1234")
+
+        # Edited channel message -> is_edit is True (preserved on clone)
+        self.slack.callback_message.reset_mock()
+        edit_event = {
+            "type": "message",
+            "subtype": "message_changed",
+            "channel": "C0XXXXY6P",
+            "ts": "1627072096.001000",
+            "message": {
+                "type": "message",
+                "user": "W012A3CDE",
+                "text": "ticket #1235",
+                "ts": "1627072090.000100",
+            },
+            "previous_message": {
+                "type": "message",
+                "user": "W012A3CDE",
+                "text": "ticket #1234",
+                "ts": "1627072090.000100",
+            },
+        }
+        self.slack._handle_message(webclient, edit_event)
+        edit_msg = self.slack.callback_message.call_args.args[0]
+        self.assertIs(edit_msg.extras["is_edit"], True)
+        self.assertIs(edit_msg.clone().extras["is_edit"], True)
+        self.assertEqual(edit_msg.body, "ticket #1235")
+        self.assertEqual(edit_msg.extras["slack_event"]["previous_message"]["text"], "ticket #1234")
+
+        # Edited DM message -> is_edit is True
+        self.slack.callback_message.reset_mock()
+        dm_edit_event = {
+            "type": "message",
+            "subtype": "message_changed",
+            "channel": "D012AB3CD",
+            "ts": "1627072099.001000",
+            "message": {
+                "type": "message",
+                "user": "W012A3CDE",
+                "text": "edited dm",
+                "ts": "1627072095.000100",
+            },
+        }
+        self.slack._handle_message(webclient, dm_edit_event)
+        dm_msg = self.slack.callback_message.call_args.args[0]
+        self.assertIs(dm_msg.extras["is_edit"], True)
+        self.assertEqual(dm_msg.body, "edited dm")
+
+        # Link-unfurl message_changed with attachments is still ignored
+        self.slack.callback_message.reset_mock()
+        unfurl_event = {
+            "type": "message",
+            "subtype": "message_changed",
+            "channel": "C0XXXXY6P",
+            "ts": "1627072100.001000",
+            "message": {
+                "type": "message",
+                "user": "W012A3CDE",
+                "text": "https://example.com",
+                "ts": "1627072090.000100",
+                "attachments": [{"title": "Example"}],
+            },
+        }
+        self.slack._handle_message(webclient, unfurl_event)
+        self.slack.callback_message.assert_not_called()

@@ -88,7 +88,7 @@ backends that do not set it):
 
 
     class TicketPlugin(BotPlugin):
-        @re_botcmd(pattern=r"ticket #(\d+)")
+        @re_botcmd(pattern=r"ticket #(\d+)", prefixed=False)
         def show_ticket(self, msg, match):
             # Skip edited messages to avoid duplicate replies
             if msg.extras.get("is_edit"):

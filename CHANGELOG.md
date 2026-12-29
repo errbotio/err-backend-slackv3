@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
  - Add `.pre-commit-config.yaml`, packaging/entry-point discovery tests, and testing/development instructions in `README.md` (#117) (@sijis).
  - Document Slack bookmarks API usage via `self._bot.slack_web` in `docs/developers.rst` (#51, #125) (@sijis).
+ - Expose `msg.extras["is_edit"]` for edited Slack messages (`message_changed`) and document usage in `docs/developers.rst` (#36, #126) (@sijis).
 ### Changed
  - Format source and test files with `ruff`/`isort`, add Ruff configuration to `pyproject.toml`, and update CI/tox Python versions (#116) (@sijis).
  - Update runtime/dev dependencies, test Python 3.12–3.14 in CI/tox, and configure Ruff lint rules (#117) (@sijis).

@@ -645,6 +645,114 @@ class SlackTests(unittest.TestCase):
         self.slack._slack_upload(stream)
         self.assertEqual(stream.status, STREAM_ERROR)
 
+    def test_send_stream_request_with_in_reply_to_top_level_message(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        self.slack.slack_web.files_upload_v2.return_value = {"ok": True}
+        self.slack.thread_pool = MagicMock()
+
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+        parent = Message("please upload", extras={"slack_event": {"channel": "C012AB3CD", "ts": "1700000000.000100"}})
+
+        stream = self.slack.send_stream_request(room, io.BytesIO(b"report"), name="report.txt", in_reply_to=parent)
+        self.slack.thread_pool.apply_async.assert_called_once_with(self.slack._slack_upload, (stream,))
+        self.slack._slack_upload(stream)
+
+        self.slack.slack_web.files_upload_v2.assert_called_once_with(
+            channel="C012AB3CD",
+            filename="report.txt",
+            file=stream,
+            thread_ts="1700000000.000100",
+        )
+        self.assertEqual(stream.status, STREAM_SUCCESSFULLY_TRANSFERED)
+
+    def test_send_stream_request_with_in_reply_to_threaded_and_edited_messages(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        self.slack.slack_web.files_upload_v2.return_value = {"ok": True}
+        self.slack.thread_pool = MagicMock()
+
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+
+        # Reply to a message already inside a thread -> keeps root thread_ts
+        threaded_parent = Message(
+            "in thread",
+            extras={
+                "slack_event": {
+                    "channel": "C012AB3CD",
+                    "ts": "1700000000.000200",
+                    "thread_ts": "1700000000.000100",
+                }
+            },
+        )
+        s1 = self.slack.send_stream_request(room, io.BytesIO(b"a"), name="a.txt", in_reply_to=threaded_parent)
+        self.slack._slack_upload(s1)
+        self.slack.slack_web.files_upload_v2.assert_called_with(
+            channel="C012AB3CD", filename="a.txt", file=s1, thread_ts="1700000000.000100"
+        )
+
+        # Reply to an edited message (message_changed) -> uses nested message ts
+        edited_parent = Message(
+            "edited",
+            extras={"slack_event": {"channel": "C012AB3CD", "message": {"ts": "1700000000.000300"}}},
+        )
+        s2 = self.slack.send_stream_request(room, io.BytesIO(b"b"), name="b.txt", in_reply_to=edited_parent)
+        self.slack._slack_upload(s2)
+        self.slack.slack_web.files_upload_v2.assert_called_with(
+            channel="C012AB3CD", filename="b.txt", file=s2, thread_ts="1700000000.000300"
+        )
+
+    def test_send_stream_request_with_non_slack_in_reply_to_uploads_without_thread_ts(self):
+        self.slack.slack_web = MagicMock()
+        self.slack.slack_web.conversations_info.return_value = {
+            "ok": True,
+            "channel": {
+                "id": "C012AB3CD",
+                "name": "general",
+                "topic": {"value": ""},
+                "purpose": {"value": ""},
+                "is_private": False,
+                "is_im": False,
+                "is_mpim": False,
+            },
+        }
+        self.slack.slack_web.files_upload_v2.return_value = {"ok": True}
+        self.slack.thread_pool = MagicMock()
+
+        room = SlackRoom(webclient=self.slack.slack_web, channelid="C012AB3CD", bot=self.slack)
+        non_slack_parent = Message("plain message")
+
+        stream = self.slack.send_stream_request(
+            room, io.BytesIO(b"plain"), name="plain.txt", in_reply_to=non_slack_parent
+        )
+        self.slack._slack_upload(stream)
+        self.slack.slack_web.files_upload_v2.assert_called_once_with(
+            channel="C012AB3CD", filename="plain.txt", file=stream
+        )
+        self.assertEqual(stream.status, STREAM_SUCCESSFULLY_TRANSFERED)
+
     def test_send_card_renders_markdown(self):
         self.slack.slack_web = MagicMock()
         self.slack.slack_web.conversations_info.return_value = {

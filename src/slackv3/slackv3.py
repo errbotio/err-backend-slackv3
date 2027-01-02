@@ -6,7 +6,7 @@ import re
 import sys
 import threading
 from functools import lru_cache
-from typing import BinaryIO
+from typing import BinaryIO, Optional
 
 from errbot.backends.base import (
     AWAY,
@@ -787,6 +787,20 @@ class SlackBackend(ErrBot):
         except (AttributeError, KeyError):
             return str(identifier)
 
+    def _thread_ts_for_message(self, msg: Message) -> Optional[str]:
+        slack_event = msg.extras.get("slack_event") if getattr(msg, "extras", None) else None
+        if isinstance(slack_event, dict):
+            if "thread_ts" in slack_event:
+                return slack_event["thread_ts"]
+            nested = slack_event.get("message")
+            if isinstance(nested, dict) and "thread_ts" in nested:
+                return nested["thread_ts"]
+        try:
+            return self._ts_for_message(msg)
+        except KeyError:
+            log.exception("The provided parent message is not a Slack message or does not contain a Slack timestamp.")
+            return None
+
     def _slack_upload(self, stream: Stream) -> None:
         """
         Performs an upload defined in a stream
@@ -796,7 +810,13 @@ class SlackBackend(ErrBot):
         try:
             stream.accept()
             channel = self._resolve_stream_channel(stream.identifier)
-            resp = self.slack_web.files_upload_v2(channel=channel, filename=stream.name, file=stream)
+            upload_kwargs = {"channel": channel, "filename": stream.name, "file": stream}
+            in_reply_to = getattr(stream, "in_reply_to", None) or getattr(stream, "_in_reply_to", None)
+            if in_reply_to is not None:
+                thread_ts = self._thread_ts_for_message(in_reply_to)
+                if thread_ts:
+                    upload_kwargs["thread_ts"] = thread_ts
+            resp = self.slack_web.files_upload_v2(**upload_kwargs)
             if resp.get("ok"):
                 stream.success()
             else:
@@ -812,6 +832,7 @@ class SlackBackend(ErrBot):
         name: str = None,
         size: int = None,
         stream_type: str = None,
+        in_reply_to: Optional[Message] = None,
     ) -> Stream:
         """
         Starts a file transfer. For Slack, the size and stream_type are unsupported
@@ -821,10 +842,16 @@ class SlackBackend(ErrBot):
         :param name: is an optional filename for it.
         :param size: not supported in Slack backend
         :param stream_type: not supported in Slack backend
+        :param in_reply_to: optional original message to reply to as a Slack thread.
 
         :return Stream: object on which you can monitor the progress of it.
         """
-        stream = Stream(user, fsource, name, size, stream_type)
+        try:
+            stream = Stream(user, fsource, name, size, stream_type, in_reply_to=in_reply_to)
+        except TypeError:
+            stream = Stream(user, fsource, name, size, stream_type)
+            if in_reply_to is not None:
+                stream._in_reply_to = in_reply_to
         log.debug(
             f"Requesting upload of {name} to {self._stream_target_name(user)} "
             f"(size hint: {size}, stream type: {stream_type})."

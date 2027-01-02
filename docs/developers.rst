@@ -181,3 +181,41 @@ OAuth scopes, and the bot must be a member of the target channel.
             if not bookmarks:
                 return "No bookmarks found."
             return "\n".join(f"- {b['title']}: {b.get('link', '')}" for b in bookmarks)
+
+
+Threaded File Uploads (Experimental)
+------------------------------------------------------------------------
+
+``send_stream_request()`` accepts an optional ``in_reply_to`` parameter so plugins can
+upload files directly into a Slack thread via ``files_upload_v2(thread_ts=...)``.
+
+- If ``in_reply_to`` is a top-level Slack message, the upload starts a thread on that message.
+- If ``in_reply_to`` is already inside a Slack thread, the upload stays in the same thread
+  (preserving the root ``thread_ts``).
+- Your Slack app must have the ``files:write`` bot OAuth scope.
+
+.. code-block:: python
+
+    import io
+    from errbot import BotPlugin, botcmd
+
+
+    class ReportPlugin(BotPlugin):
+        @botcmd
+        def report(self, msg, args):
+            """Upload a report in reply to the triggering message."""
+            target = msg.frm.room if msg.is_group else msg.frm
+            self.send_stream_request(
+                target,
+                io.BytesIO(b"report contents\n"),
+                name="report.txt",
+                in_reply_to=msg,
+            )
+
+.. note::
+
+    Passing ``in_reply_to`` through ``BotPlugin.send_stream_request()`` requires an
+    ``errbot`` core release with ``in_reply_to`` stream support. On older ``errbot``
+    releases, plugins can call ``self._bot.send_stream_request(..., in_reply_to=msg)``
+    directly. Because uploads run asynchronously, pass an in-memory stream (such as
+    ``io.BytesIO``) or keep the file handle open until the transfer finishes.
